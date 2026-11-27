@@ -1,0 +1,104 @@
+---
+# ============================================================================
+# Ansible Playbook zur Installation von matrix-guardian auf einem Server,
+# der mit spantaleev/matrix-docker-ansible-deploy betrieben wird.
+#
+# Ausführung (vom eigenen Rechner aus mit deinem bestehenden Inventory):
+#   ansible-playbook -i /pfad/zu/deinem/inventory/hosts ansible/custom-matrix-guardian.yml
+# ============================================================================
+- name: Deploy Matrix Child Guardian Addon to Matrix Server
+  hosts: matrix_servers
+  become: true
+  vars:
+    matrix_guardian_base_path: "/matrix/matrix-guardian"
+    matrix_guardian_data_path: "/matrix/matrix-guardian/data"
+    matrix_guardian_src_path: "/matrix/matrix-guardian/app"
+    matrix_docker_network: "matrix-homeserver"
+    matrix_guardian_image_name: "local/matrix-guardian:latest"
+
+  tasks:
+    - name: Ensure matrix-guardian directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "1000"
+        group: "1000"
+        mode: "0750"
+      loop:
+        - "{{ matrix_guardian_base_path }}"
+        - "{{ matrix_guardian_data_path }}"
+        - "{{ matrix_guardian_src_path }}"
+
+    - name: Copy Matrix Child Guardian application code to server
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../{{ item }}"
+        dest: "{{ matrix_guardian_src_path }}/"
+        owner: "1000"
+        group: "1000"
+        mode: "0644"
+      loop:
+        - Dockerfile
+        - requirements.txt
+        - src
+        - scripts
+      notify: Restart matrix-guardian
+
+    - name: Copy config.yaml to server
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ matrix_guardian_data_path }}/config.yaml"
+        owner: "1000"
+        group: "1000"
+        mode: "0600"
+        force: true
+      with_first_found:
+        - "{{ playbook_dir }}/../config.yaml"
+        - "{{ playbook_dir }}/../config.example.yaml"
+      notify: Restart matrix-guardian
+
+    - name: Build matrix-guardian Docker image on target host
+      ansible.builtin.command:
+        cmd: "docker build --pull -t {{ matrix_guardian_image_name }} {{ matrix_guardian_src_path }}"
+      changed_when: true
+      notify: Restart matrix-guardian
+
+    - name: Install systemd service /etc/systemd/system/matrix-guardian.service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/matrix-guardian.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Matrix Child Guardian (WhatsApp/Bridge Child Protection Bot)
+          After=docker.service matrix-synapse.service
+          Requires=docker.service
+
+          [Service]
+          Type=simple
+          Restart=always
+          RestartSec=10
+          ExecStartPre=-/usr/bin/docker rm -f matrix-guardian
+          ExecStart=/usr/bin/docker run --rm --name matrix-guardian \
+            --network={{ matrix_docker_network }} \
+            -v {{ matrix_guardian_data_path }}:/data:rw \
+            -e GUARDIAN_CONFIG=/data/config.yaml \
+            -e GUARDIAN_DATA_DIR=/data \
+            {{ matrix_guardian_image_name }}
+          ExecStop=-/usr/bin/docker stop matrix-guardian
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart matrix-guardian
+
+    - name: Enable and start matrix-guardian systemd service
+      ansible.builtin.systemd:
+        name: matrix-guardian.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Restart matrix-guardian
+      ansible.builtin.systemd:
+        name: matrix-guardian.service
+        daemon_reload: true
+        state: restarted

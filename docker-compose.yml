@@ -1,0 +1,25 @@
+services:
+  matrix-guardian:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: local/matrix-guardian:latest
+    container_name: matrix-guardian
+    restart: unless-stopped
+    environment:
+      - GUARDIAN_CONFIG=/data/config.yaml
+      - GUARDIAN_DATA_DIR=/data
+      # Optional: GEMINI_API_KEY kann hier oder direkt in der config.yaml gesetzt werden
+      # - GEMINI_API_KEY=AIzaSy...
+    volumes:
+      - ./data:/data
+      - ./config.yaml:/data/config.yaml:ro
+    networks:
+      - matrix-net
+
+networks:
+  # Verbindet sich mit dem bestehenden Docker-Netzwerk von matrix-docker-ansible-deploy
+  # (Auf neueren Servern mit spantaleev/matrix-docker-ansible-deploy heißt das Netzwerk "matrix-homeserver")
+  matrix-net:
+    external: true
+    name: ${MATRIX_DOCKER_NETWORK:-matrix-homeserver}
