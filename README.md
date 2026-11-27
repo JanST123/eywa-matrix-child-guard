@@ -120,3 +120,10 @@ Unter [`ansible/custom-matrix-guardian.yml`](file:///Users/jan/dev/whatsapp/ansi
 - **Flüchtiger RAM-Ringpuffer:** Nachrichten liegen nur in `collections.deque(maxlen=50)` im Arbeitsspeicher des Python-Prozesses.
 - **`store=False` bei Google Gemini:** Alle Aufrufe an `client.interactions.create()` setzen explizit `store=False`, sodass die Interaktionen nicht im Interaktionsspeicher vorgehalten werden.
 - **Pseudonymisierung vor dem KI-Aufruf:** Weder Matrix-IDs noch Telefonnummern der Gesprächspartner werden an die KI gesendet – das Modell sieht nur `[14:32] Kind: ...` und `[14:33] Kontakt_1: ...`.
+
+---
+
+## 📄 Lizenz
+
+Dieses Projekt ist unter der **MIT License** lizenziert – siehe [LICENSE](file:///Users/jan/dev/whatsapp/LICENSE) für Details.
+
