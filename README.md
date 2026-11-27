@@ -28,7 +28,7 @@ A privacy-first, AI-powered child safety and parent notification companion servi
    - All participant names and phone numbers are scrubbed locally **before** calling the AI and replaced with neutral placeholders (`Child`, `Participant_1`, `Participant_2`).
    - To protect the child's personal privacy, `!summary` is intentionally restricted to **group chats** and blocked for 1:1 direct chats.
 4. **🔐 Full E2EE & Double-Puppeting Support**
-   - Works out of the box with encrypted bridge setups:
+   - Works out of the box with encrypted bridge setups—whether configured manually in `mautrix-whatsapp` (`encryption.allow: true`, `encryption.default: true`) or via [`spantaleev/matrix-docker-ansible-deploy`](https://github.com/spantaleev/matrix-docker-ansible-deploy) (`vars.yml` / `host_vars`):
      ```yaml
      matrix_appservice_double_puppet_enabled: true
      matrix_bridges_encryption_enabled: true
@@ -99,8 +99,8 @@ nano config.yaml
 
 ### 3. Deployment Options
 
-#### Option A: Automated Deployment via Ansible (Recommended for `matrix-docker-ansible-deploy`)
-Run the included Ansible playbook from your local workstation using your existing `matrix-docker-ansible-deploy` inventory:
+#### Option A: Automated Deployment via Ansible (Recommended for [`spantaleev/matrix-docker-ansible-deploy`](https://github.com/spantaleev/matrix-docker-ansible-deploy))
+Run the included Ansible playbook from your local workstation using your existing [`matrix-docker-ansible-deploy`](https://github.com/spantaleev/matrix-docker-ansible-deploy) inventory:
 
 ```bash
 ansible-playbook \
@@ -122,7 +122,7 @@ docker compose logs -f
 
 ### 🔐 E2EE Device Verification & Historical Keys
 
-Because `matrix_bridges_encryption_default: true` encrypts all bridge rooms with Megolm:
+When End-to-Bridge Encryption is enabled (e.g., `matrix_bridges_encryption_default: true` in [`spantaleev/matrix-docker-ansible-deploy`](https://github.com/spantaleev/matrix-docker-ansible-deploy) or `encryption.default: true` in `mautrix-whatsapp`), all bridge rooms are encrypted with Megolm:
 1. After starting `matrix-guardian` for the first time, open **Element X** (or Element Web) on the child's account and **verify** the new session `"Child Safety Observer"`.
 2. All **new** messages sent after verification will be automatically decrypted in RAM.
 3. **Optional — Unlocking Historical Messages for `!summary`:**
