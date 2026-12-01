@@ -49,6 +49,7 @@ Send these commands to your Guardian Bot (`@guardian:your-server.com`) in your p
 | `!rooms` | Lists all known WhatsApp/bridge chats and groups of the child with their index (`#1`, `#2`, ...), type, and current RAM buffer count. |
 | `!summary <#No or Name> [Count]` | Generates an **anonymized AI topic summary** of the latest messages (default: 40) in a group chat, e.g., `!summary #2` or `!summary Class 6b 50`. |
 | `!scan <#No or Name>` | Immediately triggers a manual AI safety scan on the messages currently buffered in RAM for a room. |
+| `!verify [cancel]` | Confirms (or cancels) an active interactive SAS emoji verification with the child's Element client so the Observer device becomes cross-signed. |
 | `!importkeys <Passphrase> [File]` | Imports an exported Element E2EE room key file (`/data/element-keys.txt`) to unlock historical messages sent prior to installing the Guardian. |
 | `!status` | Shows connection status, E2EE/Olm readiness, monitored accounts, and the active Gemini model. |
 
@@ -123,9 +124,10 @@ docker compose logs -f
 ### 🔐 E2EE Device Verification & Historical Keys
 
 When End-to-Bridge Encryption is enabled (e.g., `matrix_bridges_encryption_default: true` in [`spantaleev/matrix-docker-ansible-deploy`](https://github.com/spantaleev/matrix-docker-ansible-deploy) or `encryption.default: true` in `mautrix-whatsapp`), all bridge rooms are encrypted with Megolm:
-1. After starting `matrix-guardian` for the first time, open **Element X** (or Element Web) on the child's account and **verify** the new session `"Child Safety Observer"`.
-2. All **new** messages sent after verification will be automatically decrypted in RAM.
-3. **Optional — Unlocking Historical Messages for `!summary`:**
+1. After starting `matrix-guardian` for the first time, open **Element X** (or Element Web) on the child's account → **Settings → Sessions** → select `"Child Safety Observer"` → **Verify by emoji**.
+2. The Guardian automatically replies with `m.key.verification.ready` / `accept` / `key` (`m.sas.v1`, `hkdf-hmac-sha256.v2`) and posts the **7 verification emojis** directly into your Guardian Control Room.
+3. Compare the emojis, tap **"They match"** in Element, and send `!verify` in the Guardian Control Room. Element will then cross-sign the Observer device so all **new** messages are decrypted automatically in RAM and encrypted sending works without unverified-device warnings.
+4. **Optional — Unlocking Historical Messages for `!summary`:**
    To summarize older group messages that were sent *before* the Guardian was installed:
    1. In Element (Settings → Security & Privacy → Export E2E room keys), export the keys with a temporary passphrase to `element-keys.txt`.
    2. Copy the file to `/matrix/matrix-guardian/data/element-keys.txt` on your server.

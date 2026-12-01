@@ -15,6 +15,10 @@ from nio import (
     AsyncClientConfig,
     InviteMemberEvent,
     JoinError,
+    KeyVerificationCancel,
+    KeyVerificationKey,
+    KeyVerificationMac,
+    KeyVerificationStart,
     LoginResponse,
     MatrixRoom,
     MegolmEvent,
@@ -27,6 +31,7 @@ from nio import (
     RoomMessageVideo,
     RoomMessagesResponse,
     SyncResponse,
+    UnknownToDeviceEvent,
 )
 
 from src.analyzer import GeminiSafetyAnalyzer
@@ -34,6 +39,7 @@ from src.bridge_detector import BridgeDetector, BridgedRoomInfo
 from src.buffer import RoomMessageBuffer
 from src.config import AppConfig, FamilyConfig, MatrixAccountConfig
 from src.models import EphemeralMessage, RiskCategory, SafetyAnalysisResult, SeverityLevel
+from src.sas_verifier import SasVerificationManager
 from src.state import KnownRoomRecord, StateStore
 
 logger = logging.getLogger(__name__)
@@ -92,6 +98,51 @@ class FamilyObserver:
         self.initial_sync_completed: bool = False
         self.parent_room_id: str = family_config.parent_alert_room_id
         self._scan_locks: Dict[str, asyncio.Lock] = {}
+        self.sas_verifier = SasVerificationManager(
+            client=self.client,
+            allowed_user_id=family_config.child.user_id,
+        )
+
+    async def on_to_device_event(self, event: object) -> None:
+        """Handles interactive SAS emoji verification events from the child's Element client."""
+        try:
+            if isinstance(event, UnknownToDeviceEvent):
+                await self.sas_verifier.handle_unknown_to_device(event)
+            elif isinstance(event, KeyVerificationStart):
+                await self.sas_verifier.handle_start(event)
+            elif isinstance(event, KeyVerificationKey):
+                session = await self.sas_verifier.handle_key(event)
+                if session:
+                    msg = (
+                        f"🔐 **Geräte-Verifizierung für {self.family.child_name} gestartet!**\n"
+                        f"*(Anfrage von Gerät `{session.other_device}`)*\n\n"
+                        f"**Vergleiche diese 7 Emojis mit Element:**\n"
+                        f"{session.formatted_emojis()}\n\n"
+                        f"*(Falls Zahlen angezeigt werden: `{session.formatted_decimals()}`)*\n\n"
+                        f"👉 Wenn alle Emojis übereinstimmen:\n"
+                        f"1. Tippe in Element auf **„Stimmen überein“**\n"
+                        f"2. Schreibe hier **`!verify`**\n\n"
+                        f"*(Zum Abbrechen: `!verify cancel`)*"
+                    )
+                    await self.bot_service.send_parent_message(self.family, msg)
+            elif isinstance(event, KeyVerificationMac):
+                session, completed = await self.sas_verifier.handle_mac(event)
+                if completed and session:
+                    await self.bot_service.send_parent_message(
+                        self.family,
+                        f"✅ **Geräte-Verifizierung erfolgreich abgeschlossen!**\n"
+                        f"Der `Child Safety Observer` (`{self.client.device_id}`) ist jetzt von **{self.family.child_name}s** Account (`{session.other_device}`) verifiziert und per Cross-Signing signiert.",
+                    )
+            elif isinstance(event, KeyVerificationCancel):
+                cancel_info = await self.sas_verifier.handle_cancel(event)
+                if cancel_info:
+                    code, reason = cancel_info
+                    await self.bot_service.send_parent_message(
+                        self.family,
+                        f"⚠️ **Geräte-Verifizierung abgebrochen:** `{code}` ({reason})",
+                    )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[%s] Fehler bei SAS-Verifizierung: %s", self.family.family_id, exc)
 
     def get_or_create_buffer(self, room_id: str) -> RoomMessageBuffer:
         if room_id not in self.buffers:
@@ -668,6 +719,8 @@ class MatrixGuardianService:
             await self._handle_cmd_summary(observer, args)
         elif cmd == "!scan":
             await self._handle_cmd_scan(observer, args)
+        elif cmd == "!verify":
+            await self._handle_cmd_verify(observer, args)
         elif cmd == "!importkeys":
             await self._handle_cmd_import_keys(observer, args)
         elif cmd == "!status":
@@ -684,6 +737,7 @@ class MatrixGuardianService:
             f"• `!rooms` — Listet alle bekannten WhatsApp-/Bridge-Kontakte und Gruppenchats mit Nummer (`#1`, `#2`, ...) auf.\n"
             f"• `!summary <#Nr oder Name> [Anzahl]` — Erstellt eine **anonymisierte KI-Zusammenfassung** der besprochenen Themen einer Gruppe (z. B. `!summary #1` oder `!summary Klasse 6b 50`).\n"
             f"• `!scan <#Nr oder Name>` — Prüft sofort die aktuell im RAM-Puffer liegenden Nachrichten eines Raums auf Gefahren.\n"
+            f"• `!verify [cancel]` — Bestätigt (oder bricht ab) eine laufende Emoji-Geräte-Verifizierung mit dem Element-Client des Kindes.\n"
             f"• `!importkeys <Passwort> [Dateiname]` — Importiert eine aus Element exportierte E2EE-Schlüsseldatei (`/data/element-keys.txt`), um auch alle historischen Nachrichten vor Installation des Guardians zu entschlüsseln.\n"
             f"• `!status` — Zeigt Verbindungs-, E2EE- und KI-Status an.\n"
             f"• `!help` — Zeigt diese Hilfe an.\n\n"
@@ -863,6 +917,46 @@ class MatrixGuardianService:
                 f"*(Schweregrad: {result.severity}, geprüfte Nachrichten im Kontext: {buf.total_buffered})*",
             )
 
+    async def _handle_cmd_verify(self, observer: FamilyObserver, args: List[str]) -> None:
+        if args and args[0].lower() in ("cancel", "abort", "abbrechen"):
+            canceled = await observer.sas_verifier.cancel_latest_session()
+            if canceled:
+                await self.send_parent_message(
+                    observer.family,
+                    f"🛑 Verifizierung mit Gerät `{canceled.other_device}` wurde abgebrochen.",
+                )
+            else:
+                await self.send_parent_message(
+                    observer.family,
+                    "ℹ️ Es läuft aktuell keine aktive Geräte-Verifizierung.",
+                )
+            return
+
+        session, completed = await observer.sas_verifier.confirm_session()
+        if not session:
+            await self.send_parent_message(
+                observer.family,
+                f"ℹ️ Es läuft aktuell keine Emoji-Verifizierung für **{observer.family.child_name}**.\n\n"
+                f"**So startest du die Verifizierung:**\n"
+                f"1. Öffne Element (X oder Web) auf dem Account von **{observer.family.child_name}** (`{observer.family.child.user_id}`).\n"
+                f"2. Gehe zu *Einstellungen → Sitzungen* und wähle **`Child Safety Observer` (`{observer.client.device_id}`)** → **Verifizieren** (per Emojis).\n"
+                f"3. Der Guardian schickt dir die 7 Emojis sofort automatisch in diesen Raum – dann bestätigst du hier mit `!verify`.",
+            )
+            return
+
+        if completed:
+            await self.send_parent_message(
+                observer.family,
+                f"✅ **Geräte-Verifizierung erfolgreich abgeschlossen!**\n"
+                f"Der `Child Safety Observer` (`{observer.client.device_id}`) ist jetzt von **{observer.family.child_name}s** Account (`{session.other_device}`) verifiziert und per Cross-Signing signiert.",
+            )
+        else:
+            await self.send_parent_message(
+                observer.family,
+                f"👍 **Emojis auf Guardian-Seite bestätigt!**\n"
+                f"Bitte tippe jetzt noch in Element auf **{observer.family.child_name}s** Gerät auf **„Stimmen überein“**, damit die Verifizierung abgeschlossen wird.",
+            )
+
     async def _handle_cmd_import_keys(self, observer: FamilyObserver, args: List[str]) -> None:
         if not args:
             await self.send_parent_message(
@@ -948,6 +1042,16 @@ class MatrixGuardianService:
         observer.client.add_event_callback(
             observer.on_megolm_undecrypted,
             MegolmEvent,
+        )
+        observer.client.add_to_device_callback(
+            observer.on_to_device_event,
+            (
+                UnknownToDeviceEvent,
+                KeyVerificationStart,
+                KeyVerificationKey,
+                KeyVerificationMac,
+                KeyVerificationCancel,
+            ),
         )
 
         # Initial sync
